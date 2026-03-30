@@ -1,0 +1,13 @@
+# Directories
+data/
+logs/
+checkpoints/
+__pycache__/
+
+# Specific files
+check_gpu.py
+train.py
+src/config.py
+
+# Large data files (just in case they aren't in /data)
+*.npy
