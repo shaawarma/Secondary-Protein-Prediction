@@ -5,6 +5,8 @@ from torch.utils.data import DataLoader
 import numpy as np
 from sklearn.metrics import matthews_corrcoef
 
+from src.config import WINDOW_SIZE
+
 
 @torch.no_grad()
 def evaluate(
@@ -33,17 +35,24 @@ def evaluate(
         labels = labels.to(device)
 
         # Convert one-hot labels to class indices
-        targets = labels.argmax(dim=1).long()
+        targets = labels.argmax(dim=-1).long()
 
         outputs = model(inputs)
+        
+        if outputs.ndim == 2:
+            targets = targets[:, WINDOW_SIZE // 2]
+        elif outputs.ndim == 3:
+            outputs = outputs.view(-1, outputs.size(-1))
+            targets = targets.view(-1)
+            
         loss = criterion(outputs, targets)
 
-        batch_size = inputs.size(0)
-        total_loss += loss.item() * batch_size
+        num_preds = outputs.size(0)
+        total_loss += loss.item() * num_preds
 
-        preds = outputs.argmax(dim=1)
+        preds = outputs.argmax(dim=-1)
         total_correct += (preds == targets).sum().item()
-        total_samples += batch_size
+        total_samples += num_preds
 
     avg_loss = total_loss / max(total_samples, 1)
     accuracy = total_correct / max(total_samples, 1)
@@ -78,16 +87,23 @@ def evaluate_with_mcc(
     for inputs, labels in data_loader:
         inputs = inputs.to(device)
         labels = labels.to(device)
-        targets = labels.argmax(dim=1).long()
+        targets = labels.argmax(dim=-1).long()
 
         outputs = model(inputs)
+        
+        if outputs.ndim == 2:
+            targets = targets[:, WINDOW_SIZE // 2]
+        elif outputs.ndim == 3:
+            outputs = outputs.view(-1, outputs.size(-1))
+            targets = targets.view(-1)
+            
         loss = criterion(outputs, targets)
 
-        batch_size = inputs.size(0)
-        total_loss += loss.item() * batch_size
-        total_samples += batch_size
+        num_preds = outputs.size(0)
+        total_loss += loss.item() * num_preds
+        total_samples += num_preds
 
-        all_preds.append(outputs.argmax(dim=1).cpu().numpy())
+        all_preds.append(outputs.argmax(dim=-1).cpu().numpy())
         all_targets.append(targets.cpu().numpy())
 
     avg_loss = total_loss / max(total_samples, 1)

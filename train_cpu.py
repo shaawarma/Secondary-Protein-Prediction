@@ -4,7 +4,7 @@ import torch
 
 from src.trainer.trainer import train
 
-_PROMPT = "Select model to train: (1 for baseline_cnn, 2 for cnn_plus_bilstm): "
+_PROMPT = "Select model to train: (1 for baseline_cnn, 2 for cnn_plus_bilstm, 3 for cnn_bilstm_attention): "
 
 
 if __name__ == "__main__":

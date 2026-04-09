@@ -19,7 +19,7 @@ from sklearn.metrics import (
 )
 from torch.utils.data import DataLoader
 
-from src.config import Q8_CLASS_ORDER
+from src.config import Q8_CLASS_ORDER, WINDOW_SIZE
 
 # ---------------------------------------------------------------------------
 # Q8 / Q3 label definitions (must match dataset Q8_LABEL_DICT)
@@ -78,16 +78,23 @@ def collect_predictions_and_labels(
     for inputs, labels in data_loader:
         inputs = inputs.to(device)
         labels = labels.to(device)
-        targets = labels.argmax(dim=1).long()
+        targets = labels.argmax(dim=-1).long()
 
         outputs = model(inputs)
+        
+        if outputs.ndim == 2:
+            targets = targets[:, WINDOW_SIZE // 2]
+        elif outputs.ndim == 3:
+            outputs = outputs.view(-1, outputs.size(-1))
+            targets = targets.view(-1)
+
         loss = criterion(outputs, targets)
 
-        batch_size = inputs.size(0)
-        total_loss += loss.item() * batch_size
-        total_samples += batch_size
+        num_preds = outputs.size(0)
+        total_loss += loss.item() * num_preds
+        total_samples += num_preds
 
-        preds = outputs.argmax(dim=1)
+        preds = outputs.argmax(dim=-1)
         # Move to CPU and numpy immediately to free GPU memory
         all_preds.append(preds.cpu().numpy())
         all_labels.append(targets.cpu().numpy())
@@ -117,6 +124,7 @@ def compute_q8_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, Any]
         y_true,
         y_pred,
         target_names=Q8_LABELS,
+        labels=list(range(len(Q8_LABELS))),
         digits=4,
         zero_division=0,
     )

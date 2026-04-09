@@ -82,7 +82,7 @@ def _extract_windows_and_labels(sequence_array: np.ndarray) -> tuple[np.ndarray,
     Windowing: For each valid residue at `position`, the window is
     padded_features[position : position + WINDOW_SIZE]. The center of the window
     (index half_window) corresponds to the residue at `position`. We extract
-    target = protein_labels[position] — the center amino acid's label (no shift).
+    target = padded_labels[position : position + WINDOW_SIZE] — the full window of labels.
 
     Raw labels are remapped to canonical order (H=0, E=1, L=2, T=3, S=4, G=5, B=6, I=7)
     using RAW_Q8_COLUMN_ORDER and Q8_LABEL_DICT.
@@ -107,13 +107,18 @@ def _extract_windows_and_labels(sequence_array: np.ndarray) -> tuple[np.ndarray,
             ((half_window, half_window), (0, 0)),
             mode="constant",
         )
+        padded_labels = np.pad(
+            protein_labels,
+            ((half_window, half_window), (0, 0)),
+            mode="constant",
+        )
 
         valid_positions = np.where(protein_valid)[0]
         for position in valid_positions:
             window = padded_features[position : position + WINDOW_SIZE]
-            target = protein_labels[position]
+            target_window = padded_labels[position : position + WINDOW_SIZE]
             windows.append(window)
-            targets.append(target)
+            targets.append(target_window)
 
     if not windows:
         raise ValueError("No valid residue windows were generated from input data.")
@@ -128,7 +133,7 @@ def preprocess_dataset(raw_data):
     """
     Convert raw stored arrays into training windows:
     X shape -> (num_samples, WINDOW_SIZE, NUM_FEATURES)
-    Y shape -> (num_samples, NUM_CLASSES)
+    Y shape -> (num_samples, WINDOW_SIZE, NUM_CLASSES)
     """
     # Common cases: dict with 'X'/'Y' or 'inputs'/'labels'
     if isinstance(raw_data, dict):
@@ -157,9 +162,9 @@ def preprocess_dataset(raw_data):
             f"(N, {WINDOW_SIZE}, {NUM_FEATURES}), got {X.shape}"
         )
 
-    if Y.ndim != 2 or Y.shape[1] != NUM_CLASSES:
+    if Y.ndim != 3 or Y.shape[1] != WINDOW_SIZE or Y.shape[2] != NUM_CLASSES:
         raise ValueError(
-            f"Expected Y to be one-hot labels shaped (N, {NUM_CLASSES}), got {Y.shape}"
+            f"Expected Y to be one-hot labels shaped (N, {WINDOW_SIZE}, {NUM_CLASSES}), got {Y.shape}"
         )
 
     print(f"[INFO] Preprocessed dataset: X={X.shape}, Y={Y.shape}")

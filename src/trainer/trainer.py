@@ -17,6 +17,7 @@ from src.config import (
     LOG_PATH,
     MODEL_TYPE_BASELINE,
     MODEL_TYPE_CNN_BILSTM,
+    MODEL_TYPE_CNN_BILSTM_ATTENTION,
     NUM_CLASSES,
     NUM_FEATURES,
     WINDOW_SIZE,
@@ -30,6 +31,7 @@ from src.evaluator.evaluator import evaluate_with_mcc
 from src.evaluator.test_metrics import run_full_evaluation
 from src.models.baseline_cnn import CNN
 from src.models.cnn_plus_bilstm import CNN_BiLSTM
+from src.models.cnn_bilstm_attention import CNN_BiLSTM_Attention
 from src.utils.logger import ExperimentLogger
 from src.utils.logger import format_duration
 
@@ -39,6 +41,8 @@ def _model_slug(model_type: str) -> str:
         return "baseline_cnn"
     if model_type == MODEL_TYPE_CNN_BILSTM:
         return "cnn_bilstm"
+    if model_type == MODEL_TYPE_CNN_BILSTM_ATTENTION:
+        return "cnn_bilstm_attention"
     return "model"
 
 
@@ -56,14 +60,18 @@ def _resolve_model_choice(choice: int | str) -> str:
             return MODEL_TYPE_BASELINE
         if c in ("2", "bilstm", "cnn_bilstm", "hybrid", "cnn_plus_bilstm"):
             return MODEL_TYPE_CNN_BILSTM
+        if c in ("3", "attention", "cnn_bilstm_attention"):
+            return MODEL_TYPE_CNN_BILSTM_ATTENTION
         raise ValueError(
-            f"Unknown model choice string: {choice!r}. Use 1/baseline or 2/bilstm."
+            f"Unknown model choice string: {choice!r}. Use 1, 2, or 3."
         )
     if choice == 1:
         return MODEL_TYPE_BASELINE
     if choice == 2:
         return MODEL_TYPE_CNN_BILSTM
-    raise ValueError(f"Unknown model choice: {choice}. Use 1 or 2.")
+    if choice == 3:
+        return MODEL_TYPE_CNN_BILSTM_ATTENTION
+    raise ValueError(f"Unknown model choice: {choice}. Use 1, 2, or 3.")
 
 
 def _build_model(model_type: str, device: torch.device) -> nn.Module:
@@ -76,6 +84,13 @@ def _build_model(model_type: str, device: torch.device) -> nn.Module:
         ).to(device)
     if model_type == MODEL_TYPE_CNN_BILSTM:
         return CNN_BiLSTM(
+            num_features=NUM_FEATURES,
+            num_classes=NUM_CLASSES,
+            window_size=WINDOW_SIZE,
+            dropout=DROPOUT,
+        ).to(device)
+    if model_type == MODEL_TYPE_CNN_BILSTM_ATTENTION:
+        return CNN_BiLSTM_Attention(
             num_features=NUM_FEATURES,
             num_classes=NUM_CLASSES,
             window_size=WINDOW_SIZE,
@@ -124,10 +139,7 @@ def _compute_class_weights(Y: np.ndarray, num_classes: int) -> torch.Tensor:
     """
     EPSILON = 1e-6  # avoid division by zero for classes with 0 samples
     Y = np.asarray(Y)
-    if Y.ndim == 2 and Y.shape[1] == num_classes:
-        class_indices = np.argmax(Y, axis=1)
-    else:
-        class_indices = np.asarray(Y).ravel().astype(np.int64)
+    class_indices = np.argmax(Y, axis=-1).flatten()
 
     counts = np.bincount(class_indices, minlength=num_classes).astype(np.float64)
     # 1 / (count + epsilon) to handle zero-count classes
@@ -151,7 +163,7 @@ def train(
         device: torch.device or string; if None, auto-select cuda or cpu.
         resource_tag: "cpu" | "gpu" for logging/checkpoint naming; if None, inferred from device.
         max_samples: optionally limit number of windows for quick tests.
-        model_choice: 1 -> baseline CNN; 2 -> CNN_BiLSTM.
+        model_choice: 1 -> baseline CNN; 2 -> CNN_BiLSTM; 3 -> CNN_BiLSTM_Attention.
 
     Returns:
         The trained model with best-validation weights restored before return.
@@ -267,19 +279,26 @@ def train(
                 inputs = inputs.to(resolved_device)
                 labels = labels.to(resolved_device)
 
-                targets = labels.argmax(dim=1).long()
+                targets = labels.argmax(dim=-1).long()
 
                 optimizer.zero_grad()
                 outputs = model(inputs)
+                
+                if outputs.ndim == 2:
+                    targets = targets[:, WINDOW_SIZE // 2]
+                elif outputs.ndim == 3:
+                    outputs = outputs.view(-1, NUM_CLASSES)
+                    targets = targets.view(-1)
+
                 loss = criterion(outputs, targets)
                 loss.backward()
                 optimizer.step()
 
-                batch_size = inputs.size(0)
-                running_loss += loss.item() * batch_size
-                preds = outputs.argmax(dim=1)
+                num_preds = outputs.size(0)
+                running_loss += loss.item() * num_preds
+                preds = outputs.argmax(dim=-1)
                 running_correct += (preds == targets).sum().item()
-                total += batch_size
+                total += num_preds
 
             train_loss = running_loss / max(total, 1)
             train_acc = running_correct / max(total, 1)
